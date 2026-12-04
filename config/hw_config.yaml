@@ -1,0 +1,30 @@
+# rm_hw 硬件配置：单电机联调版
+# 物理只接了 ID=4 的 C620（反馈 0x204），因此只把 left_front 映射到 0x204，
+# 其余三个占位（0x201/0x202/0x203），没有反馈会被 rm_hw 判为 halted 并跳过发送。
+rm_hw:
+  bus:
+    - can1
+  loop_hz: 1000
+  thread_priority: 0
+  cycle_time_error_threshold: 0.001
+  actuators:
+    left_front_wheel_motor:
+      bus: can1
+      id: 0x204
+      type: rm_3508
+      lp_cutoff_frequency: 150
+    right_front_wheel_motor:
+      bus: can1
+      id: 0x202
+      type: rm_3508
+      lp_cutoff_frequency: 150
+    left_back_wheel_motor:
+      bus: can1
+      id: 0x203
+      type: rm_3508
+      lp_cutoff_frequency: 150
+    right_back_wheel_motor:
+      bus: can1
+      id: 0x201
+      type: rm_3508
+      lp_cutoff_frequency: 150

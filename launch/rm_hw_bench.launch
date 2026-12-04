@@ -1,0 +1,13 @@
+<launch>
+  <!-- 单电机联调：只起 rm_hw，控制器另用 load_controller.launch 启动 -->
+  <arg name="roller_type" default="none"/>
+
+  <param name="robot_description"
+         command="$(find xacro)/xacro $(find rm_description_for_task)/urdf/hero/hero.urdf.xacro
+                  load_chassis:=true use_simulation:=false roller_type:=$(arg roller_type)"/>
+
+  <rosparam file="$(find rm_hw)/config/actuator_coefficient.yaml" command="load" ns="rm_hw"/>
+  <rosparam file="$(find hero_chassis_controller)/config/hw_config.yaml" command="load"/>
+
+  <node name="rm_hw" pkg="rm_hw" type="rm_hw" respawn="false" output="screen"/>
+</launch>

@@ -10,9 +10,6 @@
   <!-- buildtool_depend: dependencies of the build process -->
   <buildtool_depend>catkin</buildtool_depend>
   <!-- build_depend: dependencies only used in source files -->
-  <build_depend>boost</build_depend>
-  <!-- depend: build, export, and execution dependency -->
-  <depend>eigen</depend>
   <depend>roscpp</depend>
   <depend>control_toolbox</depend>
   <depend>pluginlib</depend>
@@ -21,7 +18,8 @@
   <depend>nav_msgs</depend>
   <depend>tf</depend>
   <depend>controller_interface</depend>
-  <depend>dynamic_reconfigure</depend>
+  <exec_depend>joint_state_controller</exec_depend>
+  <exec_depend>controller_manager</exec_depend>
   <export>
     <controller_interface plugin="${prefix}/hero_chassis_controller_plugins.xml"/>
   </export>

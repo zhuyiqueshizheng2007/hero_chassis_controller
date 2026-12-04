@@ -1,211 +1,136 @@
 # hero_chassis_controller
 
-**基于 `rm_template` 模板开发的英雄机器人底盘控制器工程包**
+**基于 `rm_template` 模板开发的英雄机器人麦克纳姆轮底盘控制器（仿真 + 实车）**
 
-## 功能简介
+## 功能
 
-本包基于 `rm_template` 模板创建，实现了一个基于 `ros_control` 的英雄机器人麦克纳姆轮底盘控制器，包含：
+- 四路独立 PID 轮速控制（`control_toolbox::Pid`，参数见 `config/controllers.yaml`）
+- 逆运动学：`/cmd_vel` → 四轮期望转速
+- 正运动学：四轮实际转速 → 里程计 `/odom` 与 `odom → base_link`
+- 同一份控制器代码支持 Gazebo 仿真与实车（`rm_hw`），只换硬件层
 
-- 四路独立 PID 轮速控制（`control_toolbox::Pid`，参数可在 `config/controllers.yaml` 中配置）
-- 逆运动学：将 `/cmd_vel` 指令解算为四个轮子的期望转速
-- 正运动学：由四轮实际转速积分得到里程计，发布 `/odom` 与 `odom → base_link` 变换
+## 更新记录
+
+| 版本 | 变更 |
+|---|---|
+| v0.1 | 控制器初版：逆/正运动学、四路 PID、`/odom` 与 TF |
+| v0.2 | 新增实车配置 `config/hw_config.yaml` 与 `launch/rm_hw_bench.launch`；补齐运行期依赖；完成三组 PID 实验；补充接口与数据流说明（见下文「设计要点」） |
 
 ## 依赖与安装
 
-### 系统环境
-
 | 项 | 版本 |
 |---|---|
-| OS | Ubuntu 20.04 (Focal) |
-| ROS | Noetic |
-| Gazebo | 11 |
-| 构建工具 | `catkin_tools`（`catkin build`，**不使用** `catkin_make`） |
-| 运行方式 | Docker 容器（镜像 `my_ros_gpu_base:v2`，工作区挂载到 `/root/catkin_ws_backup`） |
-
-### 依赖清单
-
-| 包 | 用途 | 类型 |
-|---|---|---|
-| `roscpp` | ROS C++ 客户端库 | 编译 + 运行 |
-| `controller_interface` | `ControllerBase` 基类，也是 pluginlib 的导出标签名 | 编译 |
-| `hardware_interface` | `EffortJointInterface` / `JointHandle` | 编译 |
-| `pluginlib` | `PLUGINLIB_EXPORT_CLASS` 与插件发现 | 编译 + 运行 |
-| `control_toolbox` | `control_toolbox::Pid` 与 dynamic_reconfigure 支持 | 编译 + 运行 |
-| `geometry_msgs` | `Twist`（`/cmd_vel`） | 编译 |
-| `nav_msgs` | `Odometry`（`/odom`） | 编译 |
-| `tf` | `odom → base_link` 变换广播 | 编译 + 运行 |
-| `joint_state_controller` | 发布 `/joint_states` | 运行 |
-| `controller_manager` | `spawner`：加载 / 启停控制器 | 运行 |
-| `rm_gazebo` | 提供 `librm_robot_hw_sim.so`，在 Gazebo 内创建 `controller_manager` | 运行 |
-| `rqt_plot` / `rqt_reconfigure` | 调参与演示 | 调试工具 |
-
-### 安装
+| OS / ROS | Ubuntu 20.04 / Noetic |
+| 构建 | `catkin_tools`（`catkin build`） |
 
 ```bash
-# 1) ROS 基础依赖（Noetic）
 apt install -y ros-noetic-control-toolbox ros-noetic-pluginlib \
                ros-noetic-hardware-interface ros-noetic-controller-interface \
                ros-noetic-joint-state-controller ros-noetic-controller-manager \
                ros-noetic-geometry-msgs ros-noetic-nav-msgs ros-noetic-tf \
-               ros-noetic-xacro
-
-# 2) 仿真依赖：rm_description_for_task 的 URDF 里引用了 librm_robot_hw_sim.so，
-#    该库由 rm_gazebo 提供。缺失时 Gazebo 日志会报
-#    "Failed to load plugin librm_robot_hw_sim.so"，且 controller_manager 不会出现。
-apt install -y ros-noetic-rm-gazebo
-
-# 3) 调参工具（可选，演示 rqt_plot / rqt_reconfigure 需要）
-apt install -y ros-noetic-rqt-plot ros-noetic-rqt-reconfigure
-
-# 4) 构建工具
-pip3 install catkin_tools          # 或 apt install -y python3-catkin-tools
+               ros-noetic-xacro ros-noetic-rm-gazebo ros-noetic-rm-hw
 ```
 
-> **注意**：`rosdep install --from-paths src --ignore-src -r -y` **不会**装上
-> `rm_gazebo`，因为 `rm_description_for_task/package.xml` 没有声明这个依赖
-> （它只在 `hero.urdf.xacro` 的 `<plugin>` 标签里被引用）。必须手动安装，否则仿真里
-> 不会生成 `controller_manager`，`spawner` 会一直卡在
-> `Waiting for service controller_manager/load_controller`。
-
-### 安装验证
-
-```bash
-rospack find rm_gazebo                                    # 应输出 /opt/ros/noetic/share/rm_gazebo
-ls /opt/ros/noetic/lib/librm_robot_hw_sim.so              # 文件应存在
-rospack plugins --attrib=plugin gazebo_ros_control        # 应出现 rm_gazebo/RmRobotHWSim
-```
+> `rm_gazebo` 必须手动装：`rm_description_for_task` 只在 `<plugin>` 标签里引用
+> `librm_robot_hw_sim.so`，`package.xml` 没声明，`rosdep` 不会装。缺了它仿真里
+> 不会出现 `controller_manager`，`spawner` 会卡在 `Waiting for service ...`。
 
 ## 编译
-
-在本工作区执行：
 
 ```bash
 source /opt/ros/noetic/setup.bash
 cd ~/catkin_ws_backup
-catkin build hero_chassis_controller
+catkin build hero_chassis_controller && source devel/setup.bash
 ```
 
 ## 运行
 
-**顺序不能反**：`controller_manager` 是 gzserver 里的插件创建的，仿真没起来就没有它。
-
-终端 1（先起仿真）：
+**仿真**（顺序不能反：`controller_manager` 由 gzserver 插件创建）
 
 ```bash
-roslaunch rm_description_for_task hero.launch
+roslaunch rm_description_for_task hero.launch          # 终端 1
+roslaunch hero_chassis_controller load_controller.launch   # 终端 2
 ```
 
-等到 `Loaded gazebo_ros_control.`
-
-终端 2（再加载控制器）：
+**实车**（单电机联调版，`hw_config.yaml`：`can1`、`left_front` → `0x204`）
 
 ```bash
+sudo ip link set can1 up type can bitrate 1000000
+candump -ta can1,204:7FF                    # 确认 1 kHz 反馈
+roslaunch hero_chassis_controller rm_hw_bench.launch
 roslaunch hero_chassis_controller load_controller.launch
-```
-
-等到 `Started controllers: ...`
-
-## 验证
-
-```bash
-rosservice call /controller_manager/list_controllers   # 两个 running
-rostopic echo -n1 /odom                                # 有数据
-```
-
-## 控制底盘
-
-```bash
-# 前进 / 横移 / 自转
-rostopic pub -r 10 /cmd_vel geometry_msgs/Twist '{linear: {x: 0.3}}'
-rostopic pub -r 10 /cmd_vel geometry_msgs/Twist '{linear: {y: 0.3}}'
-rostopic pub -r 10 /cmd_vel geometry_msgs/Twist '{angular: {z: 0.5}}'
-
-# 停止
+rostopic pub -r 20 /cmd_vel geometry_msgs/Twist '{linear: {x: 0.05}}'
 rostopic pub -1 /cmd_vel geometry_msgs/Twist '{}'
 ```
 
-## 调参
+验证：`rosservice call /controller_manager/list_controllers` 两个 `running`；
+`rostopic hz /joint_states` 约 50 Hz。
 
-```bash
-# 四轮转速曲线
-rqt_plot '/joint_states/velocity[0]' '/joint_states/velocity[1]' '/joint_states/velocity[2]' '/joint_states/velocity[3]'
-
-# 在线修改 PID 参数
-rosrun rqt_reconfigure rqt_reconfigure
-```
-
-## 停止
-
-1. 终端 2 `Ctrl-C`，等提示符返回
-2. 终端 1 `Ctrl-C` 两次
-
-## 话题接口
+## 话题与参数
 
 | 话题 | 类型 | 方向 | 说明 |
 |---|---|---|---|
-| `/cmd_vel` | `geometry_msgs/Twist` | 订阅 | 底盘速度指令，**base_link 坐标系**：`linear.x`(m/s)、`linear.y`(m/s)、`angular.z`(rad/s) |
-| `/odom` | `nav_msgs/Odometry` | 发布 | 里程计，`frame_id=odom`，`child_frame_id=base_link`；`twist` 为实测速度 |
-| `/tf` | `tf2_msgs/TFMessage` | 发布 | `odom → base_link` 变换 |
-| `/joint_states` | `sensor_msgs/JointState` | 发布 | 四轮关节状态，由 `joint_state_controller` 以 50 Hz 发布 |
-| `/controller/hero_chassis_controller/<轮>/parameter_updates` | `dynamic_reconfigure/Config` | 发布 | 四组 PID 参数，供 `rqt_reconfigure` 使用 |
-
-`<轮>` 取值：`left_front` / `right_front` / `left_back` / `right_back`
-
-### 参数
+| `/cmd_vel` | `geometry_msgs/Twist` | 订阅 | `linear.x/y`(m/s)、`angular.z`(rad/s) |
+| `/odom` | `nav_msgs/Odometry` | 发布 | `frame_id=odom`，`child_frame_id=base_link` |
+| `/tf` | `tf2_msgs/TFMessage` | 发布 | `odom → base_link` |
+| `/joint_states` | `sensor_msgs/JointState` | 发布 | 四轮关节状态，50 Hz |
+| `/actuator_states` | `rm_msgs/ActuatorState` | 发布 | 实车专有：电流、温度 |
 
 | 参数 | 单位 | 说明 |
 |---|---|---|
-| `effort_limit` | N·m | 输出力矩限幅（默认 1.0） |
-| `<轮>/p`、`i`、`d` | — | PID 增益 |
-| `<轮>/i_clamp_max`、`i_clamp_min` | N·m | 积分项限幅 |
+| `effort_limit` | N·m | 关节侧力矩限幅，当前 **0.2** |
+| `<轮>/p`、`i`、`d` | — | 四组独立 PID，`<轮>` = `left_front` / `right_front` / `left_back` / `right_back` |
+| `<轮>/i_clamp_max`、`min` | N·m | 积分限幅 |
 | `<轮>/antiwindup` | bool | 抗积分饱和 |
 
-## 逆运动学验证
+## 设计要点
 
-对同一台底盘依次下发三种速度指令，记录四个轮子的转速符号与底盘运动：
+**接口注册**：`EffortJointInterface` 不是控制器注册的，而是 `transmission_interface`
+加载 URDF 时按 `<hardwareInterface>` 加载 provider 注册进 `RobotHW`，
+handle 指向 `raw_joint_data.effort_cmd`。该字段是功能性的，写成
+`PositionJointInterface` 会注册错接口。详见 [`doc/03_interface.md`](doc/03_interface.md)。
 
-| `/cmd_vel` 指令 | FL | FR | BL | BR | 底盘现象 |
-|---|---|---|---|---|---|
-| `linear.x = +0.3` | ＋ | ＋ | ＋ | ＋ | 沿 +x 直线前进 |
-| `linear.y = +0.3` | － | ＋ | ＋ | － | 沿 +y 横移，车头不转 |
-| `angular.z = +0.5` | － | ＋ | － | ＋ | 原地逆时针自转 |
+**数据流**：`CanBus::read` → `ActData`（raw）→ `actuatorToJointState` → `JointHandle` →
+控制器；反向经 `jointToActuatorEffort` 写回 `0x200` 帧。详见 [`doc/04_rm_hw.md`](doc/04_rm_hw.md)。
 
-三种指令下四轮转速的正负组合互不相同，与逆运动学矩阵给出的符号一致。
+**解耦**：控制器只依赖抽象接口，不依赖 `rm_hw` / `rm_gazebo`，两者仅通过
+`EffortJointInterface` 在运行时握手。详见 [`doc/05_package.md`](doc/05_package.md)。
 
-$$
-\begin{bmatrix}\omega_{FL}\\ \omega_{FR}\\ \omega_{BL}\\ \omega_{BR}\end{bmatrix}
-= \frac{1}{r}
-\begin{bmatrix}
-1 & -1 & -k\\
-1 & 1 & k\\
-1 & 1 & -k\\
-1 & -1 & k
-\end{bmatrix}
-\begin{bmatrix}v_x\\ v_y\\ \omega_z\end{bmatrix},
-\qquad r = 0.07625\ \text{m},\ k = l_x + l_y = 0.4\ \text{m}
-$$
+## 实验数据
 
-## 正运动学里程计精度
-
-以 0.3 m/s 指令驱动 2.2 s（理论位移约 0.83 m），对比正运动学积分结果与 Gazebo 真值：
-
-| 量 | `/odom` | Gazebo 真值 | 误差 |
+| 项 | 理论 | 实测 | 偏差 |
 |---|---|---|---|
-| 前进位移 x | **0.840 m** | **0.829 m** | **1.1 cm（1.4%）** |
-| 横向 y | −0.0002 m | −0.0009 m | 无明显横向漂移 |
+| 关节速度 / 转速 | 0.005453 rad/s per rpm | **0.005476** | **+0.4%** |
+| 指令 raw ↔ 关节力矩 | 546 × 1.907e-5 × 19.2032 | **0.200 N·m** | 等于 `effort_limit` |
 
-$$
-v_x = \frac{r}{4}\sum_i \omega_i,\qquad
-v_y = \frac{r}{4}(-\omega_{FL}+\omega_{FR}+\omega_{BL}-\omega_{BR}),\qquad
-\omega_z = \frac{r}{4k}(\omega_{FR}-\omega_{FL}+\omega_{BR}-\omega_{BL})
-$$
+三组 PID 阶跃（`/cmd_vel.x = 0.05 m/s`，目标 0.656 rad/s）：
 
-积分采用欧拉法，`Δt` 取自 `update(time, period)` 的 `period`：
+| 配置 | 超调 | 稳态误差 | `0x200` 饱和占比 |
+|---|---|---|---|
+| p=0.1, i=1.0 | +95% | 0% | 9% |
+| p=0.5, i=0.1 | **+42%** | −9.5% | 5% |
+| p=1.5, i=0.05 | +53% | +0.4% | **95%** |
 
-$$
-x_{k+1} = x_k + (v_x\cos\theta_k - v_y\sin\theta_k)\Delta t,\qquad
-y_{k+1} = y_k + (v_x\sin\theta_k + v_y\cos\theta_k)\Delta t,\qquad
-\theta_{k+1} = \theta_k + \omega_z\Delta t
-$$
+结论：`i` 过大导致积分饱和；`p` 加到 1.5 后输出长期顶在 `effort_limit`，瓶颈从增益变成力矩上限。
 
-误差主要来自一阶积分累积与轮子打滑，长距离会漂移。
+## 文档索引
+
+| 文档 | 内容 |
+|---|---|
+| [`doc/01_motor_basics.md`](doc/01_motor_basics.md) | 任务 1：电流—力矩、减速比、编码器、齿隙 |
+| [`doc/02_can_protocol.md`](doc/02_can_protocol.md) | 任务 2：帧格式与换算、`cansend`/`candump` |
+| [`doc/03_interface.md`](doc/03_interface.md) | 任务 3：接口注册与使用 |
+| [`doc/04_rm_hw.md`](doc/04_rm_hw.md) | 任务 4：`RmRobotHW` 设计 |
+| [`doc/05_package.md`](doc/05_package.md) | 任务 5：包结构与依赖 |
+| [`doc/06_pid_tuning.md`](doc/06_pid_tuning.md) | 任务 6：PID 设计与实验 |
+| [`doc/07_transmission.md`](doc/07_transmission.md) | 任务 7：actuator 与 joint 的映射 |
+
+## 已知局限
+
+1. 单电机联调：`hw_config.yaml` 只把 `left_front` 映射到真实电机（ID 4），其余为占位；
+2. PID 未定稿：三组参数在**手持、未固定**的电机上测得，只能做相对比较；
+3. `effort_limit = 0.2 N·m` 为保守值，装车后可按机械强度放宽。
+
+## License
+
+BSD 3-Clause，见 [LICENSE](LICENSE)。

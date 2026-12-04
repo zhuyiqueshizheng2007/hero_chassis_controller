@@ -21,10 +21,6 @@ find_package(catkin REQUIRED COMPONENTS
         nav_msgs tf
 )
 
-## Find system libraries
-find_package(Eigen3 REQUIRED)
-find_package(Boost REQUIRED)
-
 ## catkin specific configuration ##
 catkin_package(
         INCLUDE_DIRS include
@@ -42,8 +38,6 @@ catkin_package(
 include_directories(
         include
         ${catkin_INCLUDE_DIRS}
-        ${EIGEN3_INCLUDE_DIR}
-        ${Boost_INCLUDE_DIRS}
 )
 
 ## 核心修改点：把你的控制器编译成一个共享库 (插件)！
